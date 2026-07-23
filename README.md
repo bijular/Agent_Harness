@@ -18,15 +18,18 @@ safety guarantees.
 | Layer | What it gives every agent | Built with |
 |---|---|---|
 | Observability | Full nested trace (LLM calls, tool calls, memory ops, guardrail checks) per turn | W&B Weave (`weave.op()` + built-in LangChain auto-tracing) |
+| Agent loop | Structured iteration count, tools fired, and stop reason per turn - not just opaque nested spans | `agent_harness/agent_loop.py` (`AgentLoopResult` + traced `run_agent_loop`) |
 | Memory | Per-session transcript + lexical recall across turns *and across agents* | Custom store + LangChain `BaseChatMessageHistory` adapter |
 | Guardrails | Shared input/output policy (PII, prompt injection, output sanity) | Guardrails AI `Guard` + custom `@register_validator`s |
 | Tools | One registry of traced, schema-typed tools any agent can call | LangChain `BaseTool` |
 
 `agent_harness/harness.py` is the core: `AgentHarness.run_agent(agent_name,
 agent_fn, session_id, user_input)` is framework-agnostic - `agent_fn` is just
-`(user_input, recalled_context) -> reply`. `demo.ipynb` wires two LangChain
-agents behind it, but any agent implementation (raw model loop, CrewAI, etc.)
-can be dropped in behind the same harness the same way.
+`(user_input, recalled_context) -> AgentLoopResult`. `AgentLoopResult` (output
+text + iteration count + tools used + stop reason) carries no framework-specific
+data, so any agent implementation (raw model loop, CrewAI, etc.) can construct
+one and drop in behind the same harness. `agent_loop.make_traced_agent_fn` is
+the LangGraph-specific implementation `demo.ipynb` uses for both its agents.
 
 ## Setup
 
@@ -76,7 +79,10 @@ registry are all model-agnostic.
    references the other.
 3. A prompt-injection attempt and a message containing an SSN are both
    blocked by the same shared guardrail policy, with no per-agent code.
-4. A final summary table (and, with a real `WANDB_API_KEY`, the live Weave
+4. Each result prints `loop_iterations` / `tools_used` / `stop_reason` -
+   agent 1 shows `1 iteration, ['calculator']`; agent 2 shows `0 iterations`
+   since it answers directly with no tool round-trip.
+5. A final summary table (and, with a real `WANDB_API_KEY`, the live Weave
    dashboard link printed at startup) shows every turn from both agents in
    one place.
 
@@ -84,7 +90,8 @@ registry are all model-agnostic.
 
 ```
 agent_harness/
-  harness.py        # AgentHarness orchestrator + run_agent
+  harness.py        # AgentHarness orchestrator + run_agent + AgentLoopResult contract
+  agent_loop.py      # traced LangGraph agent-loop implementation of the agent_fn contract
   observability.py   # W&B Weave init
   memory.py          # recall/remember + LangChain BaseChatMessageHistory adapter
   guardrails.py      # Guardrails AI Guard + custom validators
